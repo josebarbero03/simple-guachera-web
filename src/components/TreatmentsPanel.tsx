@@ -69,17 +69,17 @@ export function TreatmentsPanel({ farm, onGoProtocols }: { farm: Farm; onGoProto
   </div>;
 }
 
-export function NewTreatment({ farm, onClose, onSaved, onGoProtocols, preselected = [], initialDiagnosis = "" }: { farm: Farm; onClose: () => void; onSaved: (diagnosis: string) => Promise<void>; onGoProtocols: () => void; preselected?: string[]; initialDiagnosis?: string }) {
+export function NewTreatment({ farm, onClose, onSaved, onGoProtocols, preselected = [], initialDiagnosis = "", initialProtocolId = "", initialSeverity = "Leve" }: { farm: Farm; onClose: () => void; onSaved: (diagnosis: string) => Promise<void>; onGoProtocols: () => void; preselected?: string[]; initialDiagnosis?: string; initialProtocolId?: string; initialSeverity?: Severity }) {
   const { protocols } = useProtocols(farm.id);
   const active = useMemo(() => (protocols ?? []).filter((p) => p.active && p.kind === "Tratamiento"), [protocols]);
   const [calves, setCalves] = useState<Pick<Calf, "id" | "tag" | "location">[]>([]);
-  const [protocolId, setProtocolId] = useState("");
+  const [protocolId, setProtocolId] = useState(initialProtocolId);
   const [selected, setSelected] = useState<Set<string>>(new Set(preselected));
   const [query, setQuery] = useState("");
   const [start, setStart] = useState(nowLocalInput());
   const [diagnosis, setDiagnosis] = useState(initialDiagnosis);
   const [notes, setNotes] = useState("");
-  const [severity, setSeverity] = useState<Severity>("Leve");
+  const [severity, setSeverity] = useState<Severity>(initialSeverity);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {

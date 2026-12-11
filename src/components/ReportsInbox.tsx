@@ -3,7 +3,10 @@ import { BellRing, CheckCircle2, RefreshCw, Stethoscope, Undo2 } from "lucide-re
 import { REPORTS_BUCKET } from "../lib/media";
 import { errorText, supabase } from "../lib/supabase";
 import { formatDateTime } from "../lib/treatments";
-import type { Farm, Report } from "../lib/types";
+import { requestAnalysis } from "../lib/reports";
+import type { Farm, Protocol, Report, Severity } from "../lib/types";
+import { ManagerAiPanel } from "./AiAdvice";
+import { useProtocols } from "./ProtocolsPanel";
 import { ReportAttachments } from "./ReportAttachments";
 import { NewTreatment } from "./TreatmentsPanel";
 import { Button, Empty, Textarea, toast } from "./ui";
@@ -14,7 +17,8 @@ type ReportRow = Report & { calf: { id: string; tag: string; location: string } 
 export function ReportsInbox({ farm, onGoProtocols }: { farm: Farm; onGoProtocols: () => void }) {
   const [view, setView] = useState<"Pendiente" | "Revisado">("Pendiente");
   const [rows, setRows] = useState<ReportRow[] | null>(null);
-  const [treating, setTreating] = useState<{ report: ReportRow; text: string } | null>(null);
+  const [treating, setTreating] = useState<{ report: ReportRow; text: string; protocolId?: string; severity?: Severity } | null>(null);
+  const { protocols } = useProtocols(farm.id);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase.from("simple_guachera_reports").select("*, calf:simple_guachera_calves(id,tag,location)").eq("farm_id", farm.id).eq("status", view)
@@ -51,15 +55,15 @@ export function ReportsInbox({ farm, onGoProtocols }: { farm: Farm; onGoProtocol
 
     {rows === null ? <p className="py-10 text-center text-slate-500">Cargando…</p>
       : !rows.length ? <Empty icon={<BellRing />} title={view === "Pendiente" ? "No hay avisos para revisar" : "Sin avisos revisados"} text={view === "Pendiente" ? "Cuando un operario envíe fotos o audios desde “Avisar”, aparecen acá." : "Los avisos diagnosticados quedan guardados acá."} />
-      : <ul className="space-y-3">{rows.map((r) => <ReportCard key={r.id} report={r} onDiagnose={(d, s) => diagnose(r, d, s)} onTreat={(text) => setTreating({ report: r, text })} onDelete={() => void remove(r)} />)}</ul>}
+      : <ul className="space-y-3">{rows.map((r) => <ReportCard key={r.id} report={r} protocols={protocols ?? []} onDiagnose={(d, s) => diagnose(r, d, s)} onTreat={(text, s) => setTreating({ report: r, text, ...s })} onDelete={() => void remove(r)} />)}</ul>}
 
-    {treating ? <NewTreatment farm={farm} preselected={treating.report.calf ? [treating.report.calf.id] : []} initialDiagnosis={(treating.text || treating.report.notes).slice(0, 120)}
+    {treating ? <NewTreatment farm={farm} preselected={treating.report.calf ? [treating.report.calf.id] : []} initialDiagnosis={(treating.text || treating.report.notes).slice(0, 120)} initialProtocolId={treating.protocolId} initialSeverity={treating.severity}
       onClose={() => setTreating(null)} onGoProtocols={() => { setTreating(null); onGoProtocols(); }}
       onSaved={async (diagnosis) => { const { report, text } = treating; setTreating(null); await diagnose(report, text ? `${text} · tratamiento indicado` : `${diagnosis} · tratamiento indicado`); }} /> : null}
   </div>;
 }
 
-function ReportCard({ report: r, onDiagnose, onTreat, onDelete }: { report: ReportRow; onDiagnose: (diagnosis: string, status?: "Pendiente" | "Revisado") => Promise<boolean>; onTreat: (text: string) => void; onDelete: () => void }) {
+function ReportCard({ report: r, protocols, onDiagnose, onTreat, onDelete }: { report: ReportRow; protocols: Protocol[]; onDiagnose: (diagnosis: string, status?: "Pendiente" | "Revisado") => Promise<boolean>; onTreat: (text: string, suggestion?: { protocolId: string; severity: Severity }) => void; onDelete: () => void }) {
   const [text, setText] = useState(r.diagnosis);
   const [saving, setSaving] = useState(false);
   const pending = r.status === "Pendiente";
@@ -75,6 +79,9 @@ function ReportCard({ report: r, onDiagnose, onTreat, onDelete }: { report: Repo
     </div>
     {r.notes ? <p className="whitespace-pre-line text-slate-800">{r.notes}</p> : null}
     <ReportAttachments items={r.attachments} />
+    {r.transcript ? <p className="rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-700"><strong>Audio en texto:</strong> “{r.transcript}”</p> : null}
+    {pending ? <ManagerAiPanel report={r} protocols={protocols} onUseDiagnosis={setText} onAnalyze={() => requestAnalysis(r.id)}
+      onTreat={(s) => onTreat(s.diagnosis, { protocolId: s.protocolId, severity: s.severity })} /> : null}
     {pending ? <div className="space-y-2 border-t border-[#edf2f0] pt-3">
       <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} placeholder="Diagnóstico o indicación para el operario" aria-label="Diagnóstico" />
       <div className="flex flex-col gap-2 sm:flex-row">

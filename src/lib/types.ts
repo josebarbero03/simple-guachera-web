@@ -103,6 +103,29 @@ export type Report = {
   created_by: string;
   author_name: string;
   created_at: string;
+  transcript?: string;
+  ai_status?: "" | "Analizando" | "Listo" | "Error";
+  ai_result?: AiResult | null;
+  ai_error?: string;
+  ai_at?: string | null;
+};
+/** Lo que devuelve la función "guachera-ia" (ver supabase/functions/guachera-ia). */
+export type AiResult = {
+  urgencia: "baja" | "media" | "alta" | "emergencia";
+  resumen: string;
+  hallazgos_foto: string;
+  diagnosticos: { nombre: string; probabilidad: "alta" | "media" | "baja"; por_que: string }[];
+  protocolo_id: string;
+  protocolo_motivo: string;
+  sin_protocolo: string;
+  gravedad: Severity;
+  acciones_operario: string[];
+  controlar: string[];
+  llamar_veterinario: boolean;
+  motivo_veterinario: string;
+  preguntas: string[];
+  confianza: "alta" | "media" | "baja";
+  modelo?: string;
 };
 export type Birth = {
   id: string;

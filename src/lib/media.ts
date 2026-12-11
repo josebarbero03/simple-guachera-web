@@ -46,8 +46,10 @@ export function useRecorder() {
   const [seconds, setSeconds] = useState(0);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [error, setError] = useState("");
+  const [transcript, setTranscript] = useState("");
   const recorder = useRef<MediaRecorder | null>(null);
   const timer = useRef<number | null>(null);
+  const speech = useRef<{ stop: () => void } | null>(null);
   const supported = typeof window !== "undefined" && "MediaRecorder" in window && !!navigator.mediaDevices?.getUserMedia;
 
   const clearTimer = () => { if (timer.current) window.clearInterval(timer.current); timer.current = null; };
@@ -61,6 +63,8 @@ export function useRecorder() {
       const chunks: Blob[] = [];
       rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       rec.onstop = () => {
+        speech.current?.stop();
+        speech.current = null;
         stream.getTracks().forEach((t) => t.stop());
         setBlob(new Blob(chunks, { type: baseMime(rec.mimeType || mime || "audio/webm") }));
         setRecording(false);
@@ -68,6 +72,8 @@ export function useRecorder() {
       };
       recorder.current = rec;
       rec.start();
+      setTranscript("");
+      speech.current = startDictation((text) => setTranscript(text));
       setBlob(null);
       setSeconds(0);
       setRecording(true);
@@ -83,10 +89,54 @@ export function useRecorder() {
   }
 
   const stop = () => { if (recorder.current?.state === "recording") recorder.current.stop(); };
-  const reset = () => { setBlob(null); setSeconds(0); };
-  useEffect(() => () => { clearTimer(); if (recorder.current?.state === "recording") recorder.current.stop(); }, []);
+  const reset = () => { setBlob(null); setSeconds(0); setTranscript(""); };
+  useEffect(() => () => { clearTimer(); speech.current?.stop(); if (recorder.current?.state === "recording") recorder.current.stop(); }, []);
 
-  return { supported, recording, seconds, blob, error, start, stop, reset };
+  return { supported, recording, seconds, blob, error, start, stop, reset, transcript, setTranscript };
+}
+
+type Recognition = {
+  lang: string; continuous: boolean; interimResults: boolean;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null; onerror: (() => void) | null; start: () => void; stop: () => void;
+};
+
+/**
+ * Pasa a texto lo que se dice mientras se graba (reconocimiento de voz del celular, sin costo).
+ * Si el celular no lo permite, no pasa nada: el audio igual se guarda y se puede escribir a mano.
+ */
+export function startDictation(onText: (text: string) => void) {
+  const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
+  const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+  if (!Ctor) return null;
+  let done = "";
+  let active = true;
+  let failures = 0;
+  let rec: Recognition | null = null;
+  const run = () => {
+    try {
+      rec = new Ctor();
+      rec.lang = "es-AR";
+      rec.continuous = true;
+      rec.interimResults = true;
+      let live = "";
+      rec.onresult = (e) => {
+        live = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) done = `${done} ${r[0].transcript}`.trim(); else live += r[0].transcript;
+        }
+        failures = 0;
+        onText(`${done} ${live}`.trim());
+      };
+      rec.onerror = () => { failures += 1; };
+      // Android corta solo después de un silencio: si se sigue grabando, vuelve a escuchar (sin insistir si falla).
+      rec.onend = () => { if (active && failures < 4) window.setTimeout(run, 200); };
+      rec.start();
+    } catch { active = false; }
+  };
+  run();
+  return { stop: () => { active = false; try { rec?.stop(); } catch { /* ya estaba parado */ } } };
 }
 
 /** URL temporal para mostrar un archivo local (foto o audio) y liberarla al dejar de usarla. */

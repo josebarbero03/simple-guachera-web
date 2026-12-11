@@ -9,7 +9,8 @@ import { settingsOf } from "../lib/farmSettings";
 import { SEVERITY_ORDER } from "../lib/indicators";
 import { MAX_PHOTOS, useObjectUrl, useRecorder } from "../lib/media";
 import { SYMPTOMS, greeting, isBirthKind, isUrgent, plainInstruction, speak, symptomsText, turnoFor, type SymptomId } from "../lib/plain";
-import { sendReport } from "../lib/reports";
+import { requestAnalysis, sendReport } from "../lib/reports";
+import { OperatorAiAdvice } from "./AiAdvice";
 import { errorText, supabase } from "../lib/supabase";
 import { dayBounds, describePlanDays, formatTime } from "../lib/treatments";
 import type { DailyLog, Farm, Report, Severity } from "../lib/types";
@@ -218,6 +219,8 @@ function ReportWizard({ farm, pendingTags, onClose }: { farm: Farm; pendingTags:
   const [showExtra, setShowExtra] = useState(false);
   const [camera, setCamera] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sentId, setSentId] = useState<string | null>(null);
+  const [aiProblem, setAiProblem] = useState<string | null>(null);
   const audio = useRecorder();
   const audioUrl = useObjectUrl(audio.blob);
   const urgent = isUrgent(symptoms) || urgentManual;
@@ -227,10 +230,12 @@ function ReportWizard({ farm, pendingTags, onClose }: { farm: Farm; pendingTags:
     if (audio.recording) audio.stop();
     setSending(true);
     const notes = [symptomsText(symptoms), extra.trim()].filter(Boolean).join(". ") || (symptoms.includes("otro") ? "Otra cosa (ver foto o audio)" : "");
-    const problem = await sendReport({ farmId: farm.id, calfId: calf?.id ?? null, notes, urgent, photos, audio: audio.blob });
+    const sent = await sendReport({ farmId: farm.id, calfId: calf?.id ?? null, notes, urgent, photos, audio: audio.blob, transcript: audio.blob ? audio.transcript : "" });
     setSending(false);
-    if (problem) { toast.error(problem); return; }
+    if (sent.error || !sent.id) { toast.error(sent.error ?? "No se pudo enviar el aviso"); return; }
+    setSentId(sent.id);
     setStep(4);
+    setAiProblem(await requestAnalysis(sent.id));
   }
 
   return <div className="fixed inset-0 z-40 overflow-y-auto bg-canvas" role="dialog" aria-modal="true" aria-label="Avisar un problema">
@@ -267,7 +272,10 @@ function ReportWizard({ farm, pendingTags, onClose }: { farm: Farm; pendingTags:
         </div>
         {audio.error ? <p className="text-lg text-rose-700">{audio.error}</p> : null}
         {photos.length ? <div className="flex flex-wrap gap-2">{photos.map((p, i) => <Thumb key={i} blob={p} onRemove={() => setPhotos((list) => list.filter((x) => x !== p))} />)}</div> : null}
+        {audio.recording && audio.transcript ? <p className="rounded-2xl bg-white px-4 py-3 text-lg text-slate-600">“{audio.transcript}”</p> : null}
         {audioUrl ? <div className="flex items-center gap-2"><audio controls src={audioUrl} className="w-full" /><button onClick={audio.reset} className="grid size-12 shrink-0 place-items-center rounded-xl bg-white text-slate-500" aria-label="Borrar audio"><Trash2 className="size-5" /></button></div> : null}
+        {audioUrl ? <label className="block space-y-1"><span className="text-lg font-bold text-slate-600">{audio.transcript ? "Esto entendí (corregilo si hace falta):" : "No pude pasar el audio a texto. Si querés, escribí lo que dijiste:"}</span>
+          <Textarea value={audio.transcript} onChange={(e) => audio.setTranscript(e.target.value)} rows={3} className="text-lg" aria-label="Texto del audio" /></label> : null}
         {showExtra ? <Textarea value={extra} onChange={(e) => setExtra(e.target.value)} rows={3} placeholder="Escribí algo más (opcional)" className="text-lg" aria-label="Algo más" />
           : <button onClick={() => setShowExtra(true)} className="flex items-center gap-2 text-lg font-bold text-slate-600"><Pencil className="size-5" />Escribir algo más</button>}
         <div className="rounded-2xl bg-white p-4 text-lg"><p className="font-black">{calf ? `Ternero ${calf.tag}` : "Sin ternero elegido"}{urgent ? <span className="ml-2 rounded-full bg-rose-600 px-2 py-0.5 text-sm text-white">URGENTE</span> : null}</p><p className="text-slate-700">{symptomsText(symptoms) || "Otra cosa"}</p></div>
@@ -275,10 +283,11 @@ function ReportWizard({ farm, pendingTags, onClose }: { farm: Farm; pendingTags:
         {camera ? <CameraModal remaining={MAX_PHOTOS - photos.length} onClose={() => setCamera(false)} onFallback={() => setCamera(false)} onShot={(blob) => setPhotos((list) => (list.length >= MAX_PHOTOS ? list : [...list, blob]))} /> : null}
       </> : null}
 
-      {step === 4 ? <div className="space-y-5 pt-10 text-center">
-        <span className="mx-auto grid size-24 place-items-center rounded-full bg-emerald-100 text-emerald-700"><Check className="size-14" /></span>
+      {step === 4 ? <div className="space-y-5 pt-6 text-center">
+        <span className="mx-auto grid size-20 place-items-center rounded-full bg-emerald-100 text-emerald-700"><Check className="size-12" /></span>
         <h2 className="text-3xl font-black">¡Aviso enviado!</h2>
         <p className="text-xl text-slate-600">{urgent ? "Lo marcamos como urgente." : ""} El productor o el veterinario lo va a revisar y vas a ver la respuesta en tu pantalla.</p>
+        {sentId && !aiProblem ? <OperatorAiAdvice reportId={sentId} /> : null}
         <Button onClick={onClose} className="!h-16 w-full !text-2xl">Listo</Button>
       </div> : null}
     </div>
